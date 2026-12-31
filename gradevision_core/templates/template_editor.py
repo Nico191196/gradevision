@@ -161,22 +161,22 @@ def editar_examen_interactivo(examen):
     template["opciones_por_pregunta"] = nuevas_opciones
     template["bloques"] = nuevos_bloques
 
-    guardar_json(template, examen["ruta_template"])
-    print(f"\nConfiguración actualizada en: {examen['ruta_template']}")
-
+    # Plantilla y clave se guardan juntas o no se guarda ninguna: si no
+    # coinciden en cantidad de preguntas, el examen se corrige mal.
+    clave = None
     if estructura_cambio:
         print("\nComo cambió la cantidad de preguntas o de opciones, hay que volver a cargar la clave de respuestas.")
         clave = pedir_clave_respuestas(template)
-        if clave is not None:
-            guardar_json(clave, examen["ruta_clave"])
-            print(f"Clave actualizada en: {examen['ruta_clave']}")
-    else:
-        print("\n¿Querés volver a cargar también la clave de respuestas? (s/n): ", end="")
-        if input().strip().lower() == "s":
-            clave = pedir_clave_respuestas(template)
-            if clave is not None:
-                guardar_json(clave, examen["ruta_clave"])
-                print(f"Clave actualizada en: {examen['ruta_clave']}")
+        if clave is None:
+            print("No se guardó ningún cambio.")
+            return
+    elif input("\n¿Querés volver a cargar también la clave de respuestas? (s/n): ").strip().lower() == "s":
+        clave = pedir_clave_respuestas(template)
+
+    guardar_json(template, examen["ruta_template"])
+    if clave is not None:
+        guardar_json(clave, examen["ruta_clave"])
+    print("\nCambios guardados.")
 
 
 def borrar_examen_interactivo(examen):

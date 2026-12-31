@@ -30,52 +30,39 @@ def cerrar_bordes(imagen_binaria, tam_kernel=9):
 
 def detectar_burbujas(imagen_cerrada, area_min=200, area_max=12000, tolerancia_forma=0.45):
     """
-    Encuentra contornos que parezcan burbujas: tamaño razonable y forma
-    aproximadamente circular (ancho similar al alto).
+    Encuentra contornos que parezcan burbujas: tamaño razonable, forma
+    aproximadamente circular y un tamaño similar entre sí (eso descarta
+    números y letras sueltas). Los tamaños suponen una hoja de 1000 px de
+    ancho. RETR_EXTERNAL cuenta solo el borde de afuera: con RETR_LIST
+    cada burbuja vacía aparecía dos veces, por adentro y por afuera.
     """
-    contornos, _ = cv2.findContours(imagen_cerrada, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    contornos, _ = cv2.findContours(imagen_cerrada, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
-    burbujas = []
+    candidatas = []
     for contorno in contornos:
-        (x, y, ancho, alto) = cv2.boundingRect(contorno)
-        area = cv2.contourArea(contorno)
+        (_, _, ancho, alto) = cv2.boundingRect(contorno)
         aspecto = ancho / float(alto)
-
-        area_ok = area_min <= area <= area_max
+        area_ok = area_min <= cv2.contourArea(contorno) <= area_max
         forma_ok = (1 - tolerancia_forma) <= aspecto <= (1 + tolerancia_forma)
-
         if area_ok and forma_ok:
-            burbujas.append(contorno)
+            candidatas.append((np.sqrt(ancho * alto), contorno))
 
-    return burbujas
-def diagnosticar(imagen_cerrada, area_min=200, area_max=12000, tolerancia_forma=0.45):
-    """
-    Similar a detectar_burbujas, pero además devuelve los contornos
-    rechazados junto con sus datos, para poder entender por qué
-    no pasaron el filtro.
-    """
-    contornos, _ = cv2.findContours(
-        imagen_cerrada, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE
-    )
+    return _grupo_de_tamano_similar(candidatas)
 
-    aceptadas = []
-    rechazadas = []
 
-    for contorno in contornos:
-        (x, y, ancho, alto) = cv2.boundingRect(contorno)
-        area = cv2.contourArea(contorno)
+def _grupo_de_tamano_similar(candidatas, razon=1.4):
+    """El grupo más numeroso cuyo tamaño varía como mucho 'razon'."""
+    candidatas = sorted(candidatas, key=lambda c: c[0])
+    mejor, inicio = (0, 0), 0
+    for fin in range(len(candidatas)):
+        while candidatas[fin][0] > candidatas[inicio][0] * razon:
+            inicio += 1
+        if fin + 1 - inicio > mejor[1] - mejor[0]:
+            mejor = (inicio, fin + 1)
+    return [contorno for _, contorno in candidatas[mejor[0]:mejor[1]]]
 
-        # Ignoramos ruido muy chico o formas gigantes (como el borde de la hoja)
-        if area < 80 or area > 20000:
-            continue
 
-        aspecto = ancho / float(alto)
-        area_ok = area_min <= area <= area_max
-        forma_ok = (1 - tolerancia_forma) <= aspecto <= (1 + tolerancia_forma)
-
-        if area_ok and forma_ok:
-            aceptadas.append(contorno)
-        else:
-            rechazadas.append({"area": round(area, 1), "aspecto": round(aspecto, 2), "x": x, "y": y})
-
-    return aceptadas, rechazadas
+def radio_tipico(contornos):
+    """Radio mediano, en píxeles, de un conjunto de burbujas."""
+    lados = [np.sqrt(w * h) for _, _, w, h in map(cv2.boundingRect, contornos)]
+    return float(np.median(lados)) / 2

@@ -1,50 +1,83 @@
+"""
+Decide qué marcó el alumno en cada pregunta.
+
+Cada burbuja se mide contra el papel que tiene alrededor, así una sombra
+sobre parte de la hoja no cambia el resultado. Lo que no es claro no se
+adivina: se informa como duda para que el docente lo confirme.
+"""
+import string
+
 import cv2
 import numpy as np
 
+MARCADA = 0.22   # desde acá, la burbuja cuenta como marcada
+VACIA = 0.10     # hasta acá, cuenta como vacía. En el medio: duda
 
-def calcular_oscuridad_promedio(contorno, imagen_gris):
+
+def medir_rellenos(gris, centros, radio, sectores=8):
     """
-    Calcula qué tan oscura es, en promedio, la zona de una burbuja
-    (usando la imagen en escala de grises, sin binarizar).
-    Devuelve un valor de 0 (blanco puro) a 255 (negro puro).
+    Qué tan oscuro es el interior de cada burbuja respecto del papel que
+    la rodea: 0 = igual que el papel, 1 = negro.
+
+    Se compara por sectores (como porciones de una pizza): si el borde de
+    una sombra cruza la burbuja, cada porción se mide contra el papel que
+    tiene de su mismo lado.
     """
-    mascara = np.zeros(imagen_gris.shape, dtype="uint8")
-    cv2.drawContours(mascara, [contorno], -1, 255, -1)
+    borde = int(np.ceil(radio * 1.6)) + 1
+    ampliada = cv2.copyMakeBorder(gris, borde, borde, borde, borde, cv2.BORDER_REPLICATE)
+    lado = 2 * borde + 1
+    zonas = np.stack([ampliada[y:y + lado, x:x + lado] for x, y in np.rint(centros).astype(int)]).astype("float32")
 
-    promedio_gris = cv2.mean(imagen_gris, mask=mascara)[0]
-    oscuridad = 255 - promedio_gris
-    return oscuridad
+    yy, xx = np.mgrid[-borde:borde + 1, -borde:borde + 1]
+    distancia = np.hypot(xx, yy)
+    sector = ((np.arctan2(yy, xx) + np.pi) / (2 * np.pi) * sectores).astype(int) % sectores
+    interior = distancia <= radio * 0.68
+    alrededor = (distancia >= radio * 1.22) & (distancia <= radio * 1.55)
+
+    relleno = np.zeros(len(zonas))
+    for s in range(sectores):
+        papel = np.percentile(zonas[:, alrededor & (sector == s)], 75, axis=1)
+        dentro = zonas[:, interior & (sector == s)].mean(axis=1)
+        relleno += 1 - dentro / np.maximum(papel, 1)
+    return np.clip(relleno / sectores, 0, 1)
 
 
-def detectar_respuesta(opciones, imagen_gris, umbral_marcado=10, diferencia_minima=6):
+def clasificar(rellenos):
     """
-    Dada una pregunta (lista de 4 opciones A-D), calcula la oscuridad
-    de cada una y la compara EN RELACIÓN a la más clara de esa misma
-    fila (no contra un número fijo). Esto hace que el criterio sea
-    resistente a sombras o iluminación despareja en distintas zonas
-    de la hoja, porque siempre se compara contra su propio "fondo local".
-
-    umbral_marcado: cuánto más oscura debe ser la opción marcada
-                    respecto a la más clara de su misma fila.
-    diferencia_minima: qué tan por delante debe estar la primera opción
-                        de la segunda para no considerarlo ambiguo.
+    rellenos: relleno de cada opción de una pregunta, sin el nivel base.
+    Devuelve (respuesta, hay_duda); la respuesta es una letra, None (en
+    blanco) o "multiple".
     """
-    oscuridades = [
-        calcular_oscuridad_promedio(opcion["contorno"], imagen_gris)
-        for opcion in opciones
-    ]
+    letras = string.ascii_uppercase
+    marcadas = [i for i, r in enumerate(rellenos) if r >= MARCADA]
+    dudosas = [i for i, r in enumerate(rellenos) if VACIA < r < MARCADA]
 
-    base_local = min(oscuridades)  # la opción más clara de ESTA fila = referencia de "vacía"
-    relativas = [o - base_local for o in oscuridades]
+    if len(marcadas) > 1:
+        return "multiple", True
+    if len(marcadas) == 1:
+        return letras[marcadas[0]], bool(dudosas)
+    if len(dudosas) == 1:
+        return letras[dudosas[0]], True
+    return None, bool(dudosas)
 
-    mayor = max(relativas)
-    indice_mayor = relativas.index(mayor)
 
-    if mayor < umbral_marcado:
-        return None, oscuridades
+def leer_respuestas(imagen_gris, burbujas, radio):
+    """
+    burbujas: por pregunta, los centros (x, y) en píxeles de sus opciones.
+    Devuelve ({pregunta: respuesta}, [preguntas con duda]).
+    """
+    gris = cv2.GaussianBlur(imagen_gris, (3, 3), 0)
+    medidas = medir_rellenos(gris, [c for fila in burbujas for c in fila], radio).reshape(len(burbujas), -1)
 
-    otras = [r for i, r in enumerate(relativas) if i != indice_mayor]
-    if otras and (mayor - max(otras)) < diferencia_minima:
-        return "multiple", oscuridades
+    # Una burbuja vacía no mide 0: tiene una letra impresa adentro. Ese
+    # nivel base sale de las burbujas más claras de la propia hoja. Se
+    # limita para que una hoja con todo marcado no se lea como vacía.
+    base = min(float(np.percentile(medidas, 15)), 0.15)
 
-    return indice_mayor, oscuridades
+    respuestas, dudas = {}, []
+    for numero, fila in enumerate(medidas, start=1):
+        respuesta, duda = clasificar([m - base for m in fila])
+        respuestas[numero] = respuesta
+        if duda:
+            dudas.append(numero)
+    return respuestas, dudas

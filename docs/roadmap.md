@@ -2,6 +2,8 @@
 
 Este roadmap desglosa cada fase del plan de MVP en pasos secuenciales, cada uno con un criterio de aceptación verificable, para poder avanzar de a uno sin perder de vista el orden de dependencias.
 
+> **Estado:** las fases 0 a 4 y 6 están hechas; la 5 tiene todo preparado y falta publicarla (ver [despliegue.md](despliegue.md)). Sigue la **Fase 7, validación con uso real**. Los cambios respecto de este plan están en [arquitectura.md](arquitectura.md).
+
 ---
 
 ## Fase 0 — Preparar `gradevision_core` como librería reutilizable

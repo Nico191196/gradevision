@@ -1,89 +1,47 @@
-import cv2
+"""
+Corrección por lote desde la terminal, para hojas con diseño propio.
+La forma recomendada de usar GradeVision es la aplicación web (ver readme.md).
+"""
 import glob
 import os
-import string
-from gradevision_core.scanner import image_loader, preprocessing, document, perspective, validation
-from gradevision_core.detection import bubbles, grid
-from gradevision_core.grading import scoring, answer_key, grader
-from gradevision_core.export import csv_exporter, pdf_report, visual_marker
-from gradevision_core.templates import template_loader, roster_loader
+from datetime import datetime
+
+import cv2
+
+from gradevision_core import pipeline
+from gradevision_core.export import pdf_report, visual_marker, xlsx_exporter
+from gradevision_core.export.formato import formatear_nota
+from gradevision_core.grading import grader
+from gradevision_core.templates import roster_loader, template_loader
 
 
 def procesar_examen(ruta_imagen, clave, template):
-    imagen = image_loader.cargar_imagen(ruta_imagen)
-    if imagen is None:
-        raise ValueError("No se pudo abrir la imagen (¿archivo dañado o formato no soportado?).")
-
-    imagen_gris = preprocessing.convertir_a_grises(imagen)
-
-    nitida, valor_nitidez = validation.verificar_nitidez(imagen_gris)
-    if not nitida:
-        raise ValueError(
-            f"La foto parece estar borrosa (nitidez medida: {valor_nitidez:.1f}, "
-            f"mínimo esperado: 80). Sacá la foto de nuevo con la cámara estable y bien enfocada."
-        )
-
-    iluminacion_ok, valor_brillo = validation.verificar_iluminacion(imagen_gris)
-    if not iluminacion_ok:
-        raise ValueError(
-            f"La iluminación de la foto no es adecuada (brillo medido: {valor_brillo:.1f}). "
-            f"Sacá la foto de nuevo con mejor luz, evitando sombras fuertes o luz directa excesiva."
-        )
-
-    imagen_suave = preprocessing.suavizar(imagen_gris)
-    bordes = preprocessing.detectar_bordes(imagen_suave)
-
-    contorno_hoja = document.encontrar_contorno_hoja(bordes)
-    puntos = document.obtener_cuatro_esquinas(contorno_hoja)
-
-    if puntos is None:
-        perimetro = cv2.arcLength(contorno_hoja, True)
-        aproximacion = cv2.approxPolyDP(contorno_hoja, 0.02 * perimetro, True)
-        puntos_crudos = aproximacion.reshape(-1, 2)
-
-        alto_imagen, ancho_imagen = imagen.shape[:2]
-        mensaje = validation.diagnosticar_falla_esquinas(puntos_crudos, ancho_imagen, alto_imagen)
-        raise ValueError(mensaje)
-
-    esquinas = document.ordenar_esquinas(puntos)
-    hoja_enderezada = perspective.enderezar_hoja(imagen, esquinas)
-
-    hoja_gris = preprocessing.convertir_a_grises(hoja_enderezada)
-    hoja_binaria = bubbles.binarizar(hoja_gris)
-    hoja_cerrada = bubbles.cerrar_bordes(hoja_binaria)
-    burbujas_encontradas = bubbles.detectar_burbujas(hoja_cerrada)
-
-    total_esperado = template["total_preguntas"] * template["opciones_por_pregunta"]
-    if len(burbujas_encontradas) != total_esperado:
-        raise ValueError(
-            f"Se esperaban {total_esperado} burbujas, se detectaron {len(burbujas_encontradas)}. "
-            f"Revisá que no haya marcas ajenas a las respuestas (tildes, cruces, manchas) cerca de las burbujas."
-        )
-
-    preguntas = grid.organizar_en_grilla(burbujas_encontradas, template)
-
-    letras = list(string.ascii_uppercase[:template["opciones_por_pregunta"]])
-    respuestas_detectadas = {}
-
-    for num_pregunta, opciones in enumerate(preguntas, start=1):
-        resultado, _ = scoring.detectar_respuesta(opciones, hoja_gris)
-        if resultado is None:
-            respuestas_detectadas[num_pregunta] = None
-        elif resultado == "multiple":
-            respuestas_detectadas[num_pregunta] = "multiple"
-        else:
-            respuestas_detectadas[num_pregunta] = letras[resultado]
-
-    resultados, correctas, total, nota = grader.calificar(respuestas_detectadas, clave)
-
+    with open(ruta_imagen, "rb") as archivo:
+        imagen = pipeline.abrir_imagen(archivo.read())
+    lectura = pipeline.leer_hoja_propia(imagen, template)
+    resultados, correctas, total, nota = grader.calificar(lectura.respuestas, clave)
+    marcada = visual_marker.marcar_hoja(lectura.imagen, lectura.burbujas, lectura.radio, resultados)
     return {
-        "resultados": resultados,
-        "correctas": correctas,
-        "total": total,
-        "nota": nota,
-        "hoja_enderezada": hoja_enderezada,
-        "preguntas": preguntas
+        "resultados": resultados, "correctas": correctas, "total": total, "nota": nota,
+        "dudas": lectura.dudas, "imagen": cv2.imencode(".jpg", marcada)[1].tobytes(),
     }
+
+
+def elegir_lista_de_alumnos():
+    rosters = roster_loader.listar_rosters()
+    if not rosters:
+        return []
+    print("=== Listas de alumnos disponibles ===")
+    for i, roster in enumerate(rosters, start=1):
+        print(f"  {i}. {roster['nombre']}")
+    print(f"  {len(rosters) + 1}. No usar ninguna lista")
+    while True:
+        eleccion = input("\n¿Qué lista de alumnos usar? (número): ").strip()
+        if eleccion.isdigit() and 1 <= int(eleccion) <= len(rosters):
+            return rosters[int(eleccion) - 1]["alumnos"]
+        if eleccion == str(len(rosters) + 1):
+            return []
+        print("  Número inválido.")
 
 
 def elegir_alumno_de_lista(alumnos, ya_asignados):
@@ -120,86 +78,44 @@ def elegir_alumno_de_lista(alumnos, ya_asignados):
 
 def main():
     template, clave = template_loader.elegir_examen_interactivo()
+    alumnos = elegir_lista_de_alumnos()
 
-    print(f"\nUsando template: {template['nombre']}")
-    print(f"({template['total_preguntas']} preguntas, {template['opciones_por_pregunta']} opciones, {template['bloques']} bloques)\n")
-
-    rosters = roster_loader.listar_rosters()
-    alumnos = []
-
-    if rosters:
-        print("=== Listas de alumnos disponibles ===")
-        for i, roster in enumerate(rosters, start=1):
-            print(f"  {i}. {roster['nombre']}")
-        print(f"  {len(rosters) + 1}. No usar ninguna lista (nombrar los archivos manualmente)")
-
-        while True:
-            eleccion = input("\n¿Qué lista de alumnos usar? (número): ").strip()
-            if eleccion.isdigit() and 1 <= int(eleccion) <= len(rosters):
-                alumnos = rosters[int(eleccion) - 1]["alumnos"]
-                break
-            elif eleccion == str(len(rosters) + 1):
-                break
-            print("  Número inválido.")
-
-    rutas_imagenes = (
-        glob.glob("sample_data/exams/*.jpg")
-        + glob.glob("sample_data/exams/*.jpeg")
-        + glob.glob("sample_data/exams/*.png")
+    rutas = sorted(
+        r for r in glob.glob("sample_data/exams/*")
+        if r.lower().endswith((".jpg", ".jpeg", ".png"))
     )
-    print(f"\nSe encontraron {len(rutas_imagenes)} fotos para procesar.\n")
+    print(f"\nSe encontraron {len(rutas)} fotos para procesar.\n")
 
-    examenes_procesados = []
-    ya_asignados = set()
-    exitosos = 0
-    fallidos = 0
-
-    for ruta in rutas_imagenes:
-        nombre_archivo = os.path.basename(ruta)
-        print(f"--- Procesando: {nombre_archivo} ---")
-
+    hojas, ya_asignados, fallidos = [], set(), 0
+    for ruta in rutas:
+        nombre = os.path.basename(ruta)
+        print(f"--- {nombre} ---")
         try:
             datos = procesar_examen(ruta, clave, template)
-            print(f"Correctas: {datos['correctas']}/{datos['total']}  |  Nota: {datos['nota']}/10")
-
-            nombre_confirmado = nombre_archivo
-
-            if alumnos:
-                elegido = elegir_alumno_de_lista(alumnos, ya_asignados)
-                if elegido:
-                    nombre_confirmado = elegido
-                    ya_asignados.add(elegido)
-
-            examenes_procesados.append({
-                "alumno": nombre_confirmado,
-                "resultados": datos["resultados"],
-                "correctas": datos["correctas"],
-                "total": datos["total"],
-                "nota": datos["nota"]
-            })
-            exitosos += 1
-
-            ruta_pdf = pdf_report.generar_pdf_examen(
-                nombre_confirmado, datos["resultados"], datos["correctas"], datos["total"], datos["nota"]
-            )
-            print(f"PDF generado: {ruta_pdf}")
-
-            ruta_marcada = visual_marker.marcar_hoja(
-                datos["hoja_enderezada"], datos["preguntas"], datos["resultados"], nombre_archivo=nombre_confirmado
-            )
-            print(f"Hoja marcada generada: {ruta_marcada}")
-
-        except ValueError as error:
-            print(f"FALLÓ: {error}")
+        except Exception as error:  # una foto con problemas no corta el lote
+            print(f"FALLÓ: {error}\n")
             fallidos += 1
-
+            continue
+        print(f"Correctas: {datos['correctas']}/{datos['total']}  |  Nota: {formatear_nota(datos['nota'])}")
+        if datos["dudas"]:
+            print(f"REVISAR a mano las preguntas: {', '.join(map(str, datos['dudas']))}")
+        elegido = elegir_alumno_de_lista(alumnos, ya_asignados) if alumnos else None
+        if elegido:
+            ya_asignados.add(elegido)
+        hojas.append({**datos, "alumno": elegido or nombre})
         print()
 
-    if examenes_procesados:
-        ruta_csv = csv_exporter.exportar_resultados_consolidado(examenes_procesados)
-        print(f"Archivo consolidado generado en: {ruta_csv}")
-
-    print(f"\n--- Resumen final: {exitosos} procesados con éxito, {fallidos} fallidos ---")
+    if hojas:
+        # Una carpeta por corrida: nunca se pisan resultados anteriores
+        carpeta = os.path.join("resultados", datetime.now().strftime("%Y-%m-%d_%H%M%S"))
+        os.makedirs(carpeta)
+        with open(os.path.join(carpeta, "notas.xlsx"), "wb") as archivo:
+            archivo.write(xlsx_exporter.generar_planilla(hojas, clave))
+        with open(os.path.join(carpeta, "informes.pdf"), "wb") as archivo:
+            archivo.write(pdf_report.generar_informes(template["nombre"], hojas))
+        print(f"Resultados guardados en: {carpeta}")
+        print("IMPORTANTE: mirá en informes.pdf que ninguna hoja haya quedado al revés.")
+    print(f"\n--- {len(hojas)} corregidas, {fallidos} fallidas ---")
 
 
 if __name__ == "__main__":

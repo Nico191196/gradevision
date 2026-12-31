@@ -1,0 +1,12 @@
+# Para probar en tu computadora o correrlo en un servidor propio:
+#   docker compose up --build     y abrir http://localhost:8000
+services:
+  gradevision:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      CODIGO_REGISTRO: ${CODIGO_REGISTRO:-}
+    volumes: ["datos:/app/datos"]
+    restart: unless-stopped
+volumes:
+  datos:
