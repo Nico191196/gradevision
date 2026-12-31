@@ -1,0 +1,15 @@
+# Plano de Render: New > Blueprint > elegir este repositorio.
+# Ver docs/despliegue.md antes: hace falta una base de datos en Neon.
+services:
+  - type: web
+    name: gradevision
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL       # la cadena de conexión que da Neon
+        sync: false
+      - key: CODIGO_REGISTRO    # el código que les pasás a los docentes
+        sync: false
+      - key: DIAS_FOTOS
+        value: "30"

@@ -1,0 +1,6 @@
+*
+!gradevision_core
+!backend
+!frontend
+**/__pycache__
+**/venv

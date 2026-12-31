@@ -3,10 +3,12 @@ import numpy as np
 
 
 def encontrar_contorno_hoja(bordes):
-    """Busca el contorno más grande, que asumimos que es la hoja."""
+    """
+    Busca el contorno más grande, que asumimos que es la hoja.
+    Devuelve None si la imagen no tiene ningún contorno.
+    """
     contornos, _ = cv2.findContours(bordes, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    contornos_ordenados = sorted(contornos, key=cv2.contourArea, reverse=True)
-    return contornos_ordenados[0]
+    return max(contornos, key=cv2.contourArea, default=None)
 
 
 def obtener_cuatro_esquinas(contorno):

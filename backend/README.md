@@ -1,13 +1,14 @@
-# GradeVision Backend
+# Backend
 
-## Instalación
+API de GradeVision (FastAPI). También sirve la web de `frontend/`.
 
-Con el entorno virtual activado, parado en la **raíz** del repositorio (no en `backend/`):
-pip install -e ".[backend]"
-Esto instala `gradevision_core` en modo editable junto con las dependencias
-del backend (FastAPI, Uvicorn, etc.). No hace falta un `requirements.txt`
-separado: `pyproject.toml` es la única fuente de verdad de las dependencias
-del proyecto (ver extra `[backend]`).
+| Archivo | Contenido |
+|---|---|
+| `app/main.py` | Arranque, encabezados de seguridad, borrado de fotos vencidas |
+| `app/config.py` | Variables de entorno |
+| `app/modelos.py` | Tablas |
+| `app/seguridad.py` | Contraseñas, sesiones y límite de intentos |
+| `app/rutas/` | Cuentas, bóveda de nombres cifrados, cursos, exámenes y hojas |
+| `gestionar.py` | Cambiar una contraseña o importar `assets/` |
 
-> Nota: al momento de esta actualización, `backend/` todavía no tiene
-> código de aplicación (endpoints). Ver `docs/roadmap.md`, Fase 1.
+`requirements.txt` fija las versiones exactas que usa el contenedor.

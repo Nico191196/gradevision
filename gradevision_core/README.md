@@ -15,26 +15,25 @@ pip install -e ../..
 ## Uso básico
 
 ```python
-from gradevision_core.scanner import image_loader, preprocessing, document, perspective
-from gradevision_core.detection import bubbles, grid
-from gradevision_core.grading import scoring, grader
-from gradevision_core.templates import template_loader
+from gradevision_core import pipeline
+from gradevision_core.errors import ErrorDeLectura
+from gradevision_core.grading import grader
 
-# 1. Cargar y enderezar la imagen
-imagen = image_loader.cargar_imagen("ruta/a/la/foto.jpg")
-imagen_gris = preprocessing.convertir_a_grises(imagen)
-imagen_suave = preprocessing.suavizar(imagen_gris)
-bordes = preprocessing.detectar_bordes(imagen_suave)
+with open("foto.jpg", "rb") as archivo:
+    imagen = pipeline.abrir_imagen(archivo.read())
 
-contorno_hoja = document.encontrar_contorno_hoja(bordes)
-puntos = document.obtener_cuatro_esquinas(contorno_hoja)
-esquinas = document.ordenar_esquinas(puntos)
-hoja_enderezada = perspective.enderezar_hoja(imagen, esquinas)
-
-# 2. Detectar burbujas y organizarlas según un template
-template = template_loader.cargar_template("ruta/al/template.json")
-# ...detectar burbujas, organizar en grilla, calificar...
+try:
+    # Hoja impresa desde GradeVision (30 preguntas, 4 opciones, código 37)
+    lectura = pipeline.leer_hoja_gradevision(imagen, 30, 4, 37)
+except ErrorDeLectura as error:
+    print(error)  # mensaje listo para mostrarle al docente
+else:
+    clave = {1: "A", 2: "C"}  # una letra por pregunta
+    resultados, correctas, total, nota = grader.calificar(lectura.respuestas, clave)
+    print(nota, "revisar:", lectura.dudas)
 ```
+
+Para hojas con diseño propio: `pipeline.leer_hoja_propia(imagen, template)`.
 
 Para el flujo completo de principio a fin, ver `main.py` en la raíz del repositorio — es el ejemplo de referencia de cómo se conectan todos los módulos.
 
@@ -42,10 +41,12 @@ Para el flujo completo de principio a fin, ver `main.py` en la raíz del reposit
 
 | Módulo | Responsabilidad |
 |---|---|
+| `pipeline` | Punto de entrada: de una foto a las respuestas |
+| `sheet` | Hoja imprimible: geometría, PDF y ajuste fino |
 | `scanner` | Localización de la hoja y corrección de perspectiva |
 | `detection` | Detección de burbujas y organización en grilla |
 | `grading` | Determinación de respuestas y calificación |
-| `export` | Generación de CSV, PDF y hoja marcada visualmente |
+| `export` | Generación de Excel, PDF y hoja marcada visualmente |
 | `templates` | Gestión de configuración de exámenes y listas de alumnos |
 
 ## Notas para quien lo consuma desde un backend

@@ -83,6 +83,8 @@ def elegir_examen_interactivo():
 
     with open(seleccionado["ruta_clave"], "r", encoding="utf-8") as archivo:
         clave_datos = json.load(archivo)
-    clave = {int(pregunta): letra for pregunta, letra in clave_datos.items()}
+    clave = {int(pregunta): letra.strip().upper() for pregunta, letra in clave_datos.items()}
+    if sorted(clave) != list(range(1, template["total_preguntas"] + 1)):
+        raise ValueError("La clave no tiene una respuesta para cada pregunta. Editá el examen con crear_examen.py.")
 
     return template, clave
