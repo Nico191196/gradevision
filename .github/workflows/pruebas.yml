@@ -29,5 +29,7 @@ jobs:
       - name: La imagen se construye y arranca
         run: |
           docker build -t gradevision .
-          docker run -d -p 8000:8000 gradevision
-          curl --retry 15 --retry-connrefused --retry-delay 2 -fsS http://localhost:8000/health
+          docker run -d --name gradevision -p 8000:8000 gradevision
+          # Docker abre el puerto antes de que arranque el servidor: hay que reintentar también si corta la conexión.
+          curl --retry 15 --retry-all-errors --retry-delay 2 -fsS http://localhost:8000/health || { docker logs gradevision; exit 1; }
+          curl -fsS http://localhost:8000/ | grep -q GradeVision
